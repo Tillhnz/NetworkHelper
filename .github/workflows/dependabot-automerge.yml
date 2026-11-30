@@ -51,7 +51,8 @@ jobs:
           set -uo pipefail
           prs=$(gh api "repos/$GH_REPO/pulls?state=open&per_page=100" \
                 --jq '.[] | select(.user.login == "dependabot[bot]") | "\(.number) \(.head.sha) \(.head.ref)"')
-          while read -r num sha ref; do
+          # eigener Kanal 3: gh liest sonst die restliche Liste von stdin weg
+          while read -r num sha ref <&3; do
             [ -n "${num:-}" ] || continue
             if [ -n "$BRANCH" ]; then
               # Auslöser war eine CI: nur genau diesen Stand übernehmen
@@ -83,4 +84,4 @@ jobs:
             else
               echo "#$num: konnte nicht übernommen werden (Konflikt?) – Dependabot baut ihn neu auf"
             fi
-          done <<< "$prs"
+          done 3<<< "$prs"
