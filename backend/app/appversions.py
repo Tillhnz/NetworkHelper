@@ -403,6 +403,78 @@ def notify_results(db: Session, results: list[dict]) -> None:
 
 # ---------- Eigene Apps auf GitHub ----------
 
+STUCK_DAYS = 2  # so lange darf ein grüner Vorschlag liegen, bevor er als „hängt“ gilt (Nachlauf ist täglich)
+
+
+def _pr_state(repo: str, pr: dict) -> dict:
+    """Ein Dependabot-Vorschlag: grün, rot, läuft, großer Sprung (selbst prüfen) oder hängt."""
+    sha = (pr.get("head") or {}).get("sha", "")
+    created = pr.get("created_at") or ""
+    try:
+        age = (datetime.utcnow() - datetime.strptime(created[:19], "%Y-%m-%dT%H:%M:%S")).total_seconds() / 86400
+    except ValueError:
+        age = 0.0
+    item = {"number": pr.get("number"), "title": (pr.get("title") or "")[:140], "url": pr.get("html_url"),
+            "created": created, "age_days": round(age, 1), "ci": "none", "state": "waiting"}
+    try:
+        runs = (_gh(f"/repos/{repo}/actions/runs?head_sha={sha}&event=pull_request&per_page=20") or {}).get("workflow_runs") or []
+        ci = [r for r in runs if r.get("name") == "CI"]
+        if ci:
+            last = max(ci, key=lambda r: r.get("created_at") or "")
+            item["ci"] = last.get("conclusion") or last.get("status") or "none"
+            item["ci_url"] = last.get("html_url")
+        comments = _gh(f"/repos/{repo}/issues/{pr.get('number')}/comments?per_page=30") or []
+        if any((c.get("body") or "").startswith("Großer Versionssprung") for c in comments if isinstance(c, dict)):
+            item["state"] = "major"
+    except (httpx.HTTPError, ValueError):
+        pass
+    if item["state"] != "major":
+        if item["ci"] in ("failure", "timed_out", "cancelled", "action_required", "startup_failure"):
+            item["state"] = "failed"
+        elif age >= STUCK_DAYS:
+            item["state"] = "stuck"
+    return item
+
+
+def _security_alerts(repo: str) -> list[dict] | None:
+    """Offene Dependabot-Sicherheitswarnungen. None, wenn der GitHub-Token sie nicht lesen darf (dann ohne)."""
+    if not settings.github_token:
+        return None
+    try:
+        data = _gh(f"/repos/{repo}/dependabot/alerts?state=open&per_page=50")
+    except httpx.HTTPError:
+        return None
+    out = []
+    for a in data or []:
+        adv = a.get("security_advisory") or {}
+        dep = (a.get("dependency") or {}).get("package") or {}
+        out.append({"package": dep.get("name"), "ecosystem": dep.get("ecosystem"), "severity": adv.get("severity"),
+                    "summary": (adv.get("summary") or "")[:160], "url": a.get("html_url"),
+                    "fixed_in": ((a.get("security_vulnerability") or {}).get("first_patched_version") or {}).get("identifier")})
+    return out
+
+
+def _notify_prs(db: Session, repo: str, item: dict) -> None:
+    name = repo.split("/")[-1]
+    alerts = [a for a in item.get("alerts") or [] if a.get("severity") in ("high", "critical")]
+    if alerts:
+        lines = "\n".join(f"• {a['package']} ({a['severity']}): {a['summary']}" + (f" – behoben in {a['fixed_in']}" if a.get("fixed_in") else "")
+                          for a in alerts[:6])
+        notify.raise_alert(db, "crit", "apps", f"Offene Sicherheitslücke in {name}",
+                           f"GitHub meldet {len(alerts)} offene Lücke(n) mit hoher Gefahr:\n{lines}\n"
+                           f"Details: https://github.com/{repo}/security/dependabot",
+                           dedupe_key=f"own-alerts:{repo}:" + ",".join(sorted(f"{a['package']}@{a['fixed_in']}" for a in alerts)),
+                           dedupe_hours=24 * 7)
+    bad = [p for p in item.get("prs") or [] if p["state"] in ("failed", "major", "stuck")]
+    if not bad:
+        return
+    text = {"failed": "Tests schlagen fehl", "major": "großer Versionssprung, bitte selbst prüfen", "stuck": "liegt seit Tagen"}
+    lines = "\n".join(f"• #{p['number']} {p['title']} – {text[p['state']]}" for p in bad[:8])
+    notify.raise_alert(db, "warn", "apps", f"Dependabot-Updates hängen in {name}",
+                       f"Diese Vorschläge werden nicht automatisch übernommen:\n{lines}\nhttps://github.com/{repo}/pulls",
+                       dedupe_key=f"own-prs:{repo}:" + ",".join(str(p["number"]) for p in bad), dedupe_hours=24 * 7)
+
+
 def own_repos(db: Session) -> list[dict]:
     """Stand der Sicherheitsprüfung und offene Dependabot-Vorschläge deiner eigenen Repositories."""
     out = []
@@ -422,11 +494,15 @@ def own_repos(db: Session) -> list[dict]:
             else:
                 item["security"] = "none"
             prs = _gh(f"/repos/{repo}/pulls?state=open&per_page=50")
-            item["dependabot_open"] = sum(1 for p in prs if isinstance(p, dict) and (p.get("user") or {}).get("login") == "dependabot[bot]")
+            bot = [p for p in prs if isinstance(p, dict) and (p.get("user") or {}).get("login") == "dependabot[bot]"]
+            item["dependabot_open"] = len(bot)
+            item["prs"] = [_pr_state(repo, p) for p in bot[:12]]
+            item["alerts"] = _security_alerts(repo)
         except (httpx.HTTPError, ValueError) as e:
             item["error"] = str(e)[:120]
         state.put(db, key, item)
         out.append(item)
+        _notify_prs(db, repo, item)
         if item.get("security") == "failure":
             notify.raise_alert(db, "warn", "apps", f"Bekannte Lücke in deiner App {repo.split('/')[-1]}",
                                "Die tägliche Sicherheitsprüfung auf GitHub ist rot: In einem Paket gibt es eine Lücke, für die "

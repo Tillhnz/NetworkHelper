@@ -15,12 +15,19 @@ const STATUS = {
 
 const SEC = { success: ["keine bekannten Lücken", "ok"], failure: ["Lücke ohne automatische Korrektur", "due"], none: ["Prüfung nicht eingerichtet", "muted"] };
 
+const PR_STATE = {
+  waiting: ["wird übernommen", "info"],
+  failed: ["Tests rot", "crit"],
+  major: ["selbst prüfen", "warn"],
+  stuck: ["hängt", "warn"],
+};
+
 function OwnRepos({ items }) {
   if (!items?.length) return null;
   return (
     <section className="panel">
       <h2>Deine eigenen Apps (GitHub)</h2>
-      <p className="muted small">Pakete prüft GitHub jeden Tag, kleine Sicherheitskorrekturen übernimmt Dependabot selbst. Auf deinen Server kommen sie mit dem Update-Knopf der jeweiligen App, die dich per Push erinnert.</p>
+      <p className="muted small">Pakete prüft GitHub jeden Tag, kleine Updates und Sicherheitskorrekturen übernimmt Dependabot selbst, sobald die Tests grün sind. Hängt ein Vorschlag (Tests rot, großer Versionssprung oder länger als zwei Tage offen), bekommst du eine Push-Nachricht. Offene Sicherheitswarnungen siehst du hier, wenn der GitHub-Token sie lesen darf. Auf deinen Server kommen sie mit dem Update-Knopf der jeweiligen App, die dich per Push erinnert.</p>
       <ul className="plain-list own-repos">
         {items.map((r) => {
           const [text, tone] = SEC[r.security] || [r.security || "unbekannt", "muted"];
@@ -31,6 +38,23 @@ function OwnRepos({ items }) {
                   {r.error ? r.error : <>Sicherheitsprüfung {r.security_at ? fmtAgo(r.security_at) : ""}{r.dependabot_open ? ` · ${r.dependabot_open} offene Dependabot-Vorschläge` : ""}</>}
                 </span></span>
               {r.security_url ? <a href={r.security_url} target="_blank" rel="noreferrer noopener"><Pill tone={tone}>{text}</Pill></a> : <Pill tone={tone}>{text}</Pill>}
+              {(r.alerts?.length > 0 || r.prs?.length > 0) && (
+                <ul className="plain-list own-prs">
+                  {(r.alerts || []).map((a, i) => (
+                    <li key={`a${i}`}><Pill tone={["high", "critical"].includes(a.severity) ? "crit" : "warn"}>Lücke · {a.severity}</Pill>{" "}
+                      <a href={a.url} target="_blank" rel="noreferrer noopener">{a.package}</a>
+                      <span className="muted small"> {a.summary}{a.fixed_in ? ` · behoben in ${a.fixed_in}` : ""}</span></li>
+                  ))}
+                  {(r.prs || []).map((p) => {
+                    const [t, tn] = PR_STATE[p.state] || [p.state, "muted"];
+                    return (
+                      <li key={p.number}><Pill tone={tn}>{t}</Pill>{" "}
+                        <a href={p.url} target="_blank" rel="noreferrer noopener">#{p.number} {p.title}</a>
+                        <span className="muted small"> · seit {fmtAgo(p.created)}</span></li>
+                    );
+                  })}
+                </ul>
+              )}
             </li>
           );
         })}

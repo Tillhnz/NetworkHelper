@@ -1112,7 +1112,8 @@ ul.bullet li{margin:.3rem 0}
 .storage-table td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .meter{height:.6rem;border-radius:99px;background:var(--line);overflow:hidden;max-width:36rem;margin:.3rem 0}
 .meter>span{display:block;height:100%;background:var(--celeste)}
-.own-repos li{display:flex;gap:.75rem;align-items:center;padding:.45rem 0}
+.own-repos li{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;padding:.45rem 0}
+.own-prs li{padding:0 !important;gap:.4rem !important}
 
 /* Update-Assistent unten rechts */
 .update-toast { position: fixed; right: 1rem; bottom: 1rem; z-index: 2500; width: min(340px, calc(100vw - 2rem)); display: flex; flex-direction: column; gap: 0.6rem;
@@ -1171,3 +1172,5 @@ ul.bullet li{margin:.3rem 0}
 
 /* Fenster passen auch auf niedrige Bildschirme */
 .modal { max-height: calc(100vh - 2rem); overflow-y: auto; }
+
+.own-prs { flex-basis: 100%; margin: 0.4rem 0 0.2rem; display: grid; gap: 0.25rem; font-size: 0.9rem; }
