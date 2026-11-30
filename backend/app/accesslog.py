@@ -104,20 +104,22 @@ class _BlockCache:
     def __init__(self):
         self.nets: list = []
         self.loaded = 0.0
+        self.stale = True  # nicht über die Uhr lösen: time.monotonic() kann kurz nach dem Systemstart < 30 sein
         self.lock = threading.Lock()
 
     def get(self, db: Session) -> list:
         with self.lock:
-            if time.monotonic() - self.loaded > 30:
+            if self.stale or time.monotonic() - self.loaded > 30:
                 now = datetime.utcnow()
                 rows = db.scalars(select(BlockEntry.cidr).where((BlockEntry.expires_at.is_(None)) | (BlockEntry.expires_at > now))).all()
                 self.nets = [ipaddress.ip_network(c, strict=False) for c in rows]
                 self.loaded = time.monotonic()
+                self.stale = False
             return self.nets
 
     def invalidate(self) -> None:
         with self.lock:
-            self.loaded = 0.0
+            self.stale = True
 
 
 block_cache = _BlockCache()
