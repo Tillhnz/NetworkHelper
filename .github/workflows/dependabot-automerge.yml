@@ -48,7 +48,7 @@ jobs:
     steps:
       - name: Pull Requests prüfen und übernehmen
         run: |
-          set -uo pipefail
+          set +e -uo pipefail  # Fehler einzelner Vorschläge dürfen den Rest nicht abbrechen
           prs=$(gh api "repos/$GH_REPO/pulls?state=open&per_page=100" \
                 --jq '.[] | select(.user.login == "dependabot[bot]") | "\(.number) \(.head.sha) \(.head.ref)"')
           # eigener Kanal 3: gh liest sonst die restliche Liste von stdin weg
